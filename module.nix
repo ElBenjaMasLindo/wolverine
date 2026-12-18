@@ -130,9 +130,17 @@ in
     # Estar Enrolada En La NVRAM Para Que shim Acepte Nuestro Kernel. Se Encola
     # Una Sola Vez (mokutil --import); MokManager Lo Confirma En El Proximo
     # Arranque, Antes De Poder Usar La Ruta EAC. Archivo Versionado En El Repo.
+    # El Import Va Con Password Hash Fijo: Sin El, mokutil Lo Pide Interactivo Y
+    # En Un activationScript (Sin TTY) Fallaria. Se Mira `--list-enrolled` (Texto)
+    # Porque El Exit De `--test-key` Cambia Entre Versiones De mokutil.
     system.activationScripts.wolverine-mok = lib.mkIf cfg.enable ''
-      ${pkgs.mokutil}/bin/mokutil --test-key ${./ublue-kernel-mok.der} >/dev/null 2>&1 \
-        || ${pkgs.mokutil}/bin/mokutil --import ${./ublue-kernel-mok.der} 2>/dev/null || true
+      mok=${pkgs.mokutil}/bin/mokutil
+      if ! $mok --list-enrolled 2>/dev/null | ${pkgs.gnugrep}/bin/grep -qi "Universal Blue"; then
+        hash=$($mok --generate-hash=eac-2026)
+        printf '%s' "$hash" > /tmp/wolverine-mok-pw
+        $mok -f /tmp/wolverine-mok-pw -i ${./ublue-kernel-mok.der} >/dev/null 2>&1 || true
+        rm -f /tmp/wolverine-mok-pw
+      fi
     '';
   };
 }

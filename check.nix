@@ -56,6 +56,7 @@ in
 
           echo "== Secure Boot / TPM =="
           if mokutil --sb-state 2>/dev/null | grep -q "SecureBoot enabled"; then pass "Secure Boot activo"; else fail "Secure Boot apagado (BIOS)"; fi
+          if mokutil --list-enrolled 2>/dev/null | grep -qi "Universal Blue"; then pass "MOK de Universal Blue enrolada"; else fail "MOK de Universal Blue sin enrolar (bad shim signature al arrancar)"; fi
           if [ -e /dev/tpm0 ]; then pass "TPM presente"; else fail "sin /dev/tpm0"; fi
 
           echo "== Lockdown / kexec / IOMMU =="
