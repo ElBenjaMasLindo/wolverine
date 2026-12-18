@@ -38,6 +38,11 @@ let
       boot.kernel.sysctl."kernel.kexec_load_disabled" = 1;
 
       # -- NVIDIA --
+      # Aceptar La Licencia Solo En Esta Rama: El Sistema Normal No La Hereda.
+      nixpkgs.config = lib.mkIf cfg.gpu.enable {
+        allowUnfree = true;
+        nvidia.acceptLicense = true;
+      };
       hardware.nvidia = lib.mkIf cfg.gpu.enable {
         package = lib.mkForce k.nvidia;
         open = true;
