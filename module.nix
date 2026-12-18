@@ -1,0 +1,119 @@
+# Modulo NixOS: Un `specialisation.eac` Que Arranca En El Kernel Firmado De
+# Bazzite Con Los Requisitos De EAC Linux v2 Aplicados. El Sistema Normal Queda
+# Intacto; `nh os switch` Reconstruye Ambos Sin Romper Nada.
+#
+# En nixos-config:
+#   inputs.wolverine.url = "path:/ruta/a/wolverine";
+#   modules = [ inputs.wolverine.nixosModules.default ];
+#   wolverine.enable = true;
+{
+  lib,
+  kernelFor,
+}:
+
+{ config, pkgs, ... }:
+
+let
+  cfg = config.wolverine;
+
+  # Requisitos De EAC Aplicados Al Sistema EAC (Specialisation), Con El Kernel
+  # Firmado Del Vendor En Lugar Del De nixpkgs.
+  eacConfig =
+    { config, pkgs, ... }:
+    let
+      k = kernelFor pkgs;
+      kernel = k.linuxPackages.kernel;
+    in
+    {
+      # Kernel Y Modulos Firmados Con Llaves Conocidas.
+      boot.kernelPackages = lib.mkForce k.linuxPackages;
+
+      # Lockdown Integridad, IOMMU Con Passthrough Apagado. BPF LSM Ya Viene Del
+      # security.lsm De NixOS (Que Agrega `bpf` Al cmdline).
+      boot.kernelParams = [
+        "lockdown=integrity"
+        "intel_iommu=on"
+        "iommu.passthrough=0"
+      ];
+      boot.kernel.sysctl."kernel.kexec_load_disabled" = 1;
+
+      # -- NVIDIA --
+      hardware.nvidia = lib.mkIf cfg.gpu.enable {
+        package = lib.mkForce k.nvidia;
+        open = true;
+        modesetting.enable = true;
+      };
+
+      # Modulos Del Default De initrd Que Este Kernel No Trae (p.ej. pcips2).
+      boot.initrd.allowMissingModules = true;
+
+      # El Instalador Vive Dentro De La Specialisation Para Tener Su Propio
+      # Kernel E initrd (Con Los Modulos Firmados En El initrd). Corre Tras
+      # systemd-boot En Cada Rebuild.
+      system.build.wolverineEntry = pkgs.callPackage ./boot-chain.nix {
+        src = (import ./sources.nix).bootChain;
+        kernelImage = "${kernel}/bzImage";
+        initrd = config.system.build.initialRamdisk;
+        inherit (cfg) label;
+        kernelParams = config.boot.kernelParams;
+      };
+      boot.loader.systemd-boot.extraInstallCommands =
+        lib.mkIf (cfg.install && config.boot.loader.efi.canTouchEfiVariables)
+          (
+            lib.mkAfter ''
+              ${config.system.build.wolverineEntry}/bin/wolverine-install "${config.boot.loader.efi.efiSysMountPoint}"
+            ''
+          );
+    };
+
+in
+{
+  imports = [ ./check.nix ];
+
+  options.wolverine = {
+    enable = lib.mkEnableOption "un objetivo de arranque compliant con EAC Linux v2 sobre un kernel firmado";
+
+    check.enable = lib.mkEnableOption "el comando `wolverine-check` (diagnostico de la cadena)" // {
+      default = true;
+    };
+
+    gpu.enable = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = ''
+        En La Ruta EAC, Usar Los Modulos NVIDIA Open Firmados Por Universal Blue Y
+        El Userspace De La Misma Version. Requiere GPU Turing (GTX 16xx, RTX 20xx)
+        O Mas Nueva. Poner En false Para AMD/Intel.
+      '';
+    };
+
+    install = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = ''
+        Copiar Shim, Grub Y El Entry De Firmware A La ESP En Cada Rebuild (Via
+        boot.loader.systemd-boot.extraInstallCommands). Necesita
+        boot.loader.efi.canTouchEfiVariables.
+      '';
+    };
+
+    label = lib.mkOption {
+      type = lib.types.str;
+      default = "NixOS EAC";
+      description = "Etiqueta Del Entry De Firmware (Y Del Menuentry De Grub).";
+    };
+  };
+
+  config = lib.mkIf cfg.enable {
+    specialisation.eac.configuration = eacConfig;
+
+    # La CA De Universal Blue (Que Firma El Kernel Y Los Modulos NVIDIA) Tiene Que
+    # Estar Enrolada En La NVRAM Para Que shim Acepte Nuestro Kernel. Se Encola
+    # Una Sola Vez (mokutil --import); MokManager Lo Confirma En El Proximo
+    # Arranque, Antes De Poder Usar La Ruta EAC. Archivo Versionado En El Repo.
+    system.activationScripts.wolverine-mok = lib.mkIf cfg.enable ''
+      ${pkgs.mokutil}/bin/mokutil --test-key ${./ublue-kernel-mok.der} >/dev/null 2>&1 \
+        || ${pkgs.mokutil}/bin/mokutil --import ${./ublue-kernel-mok.der} 2>/dev/null || true
+    '';
+  };
+}
