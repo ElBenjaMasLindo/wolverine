@@ -136,7 +136,7 @@ in
     system.activationScripts.wolverine-mok = lib.mkIf cfg.enable ''
       mok=${pkgs.mokutil}/bin/mokutil
       if ! $mok --list-enrolled 2>/dev/null | ${pkgs.gnugrep}/bin/grep -qi "Universal Blue"; then
-        hash=$($mok --generate-hash=eac-2026)
+        hash=$($mok --generate-hash=eac)
         printf '%s' "$hash" > /tmp/wolverine-mok-pw
         $mok -f /tmp/wolverine-mok-pw -i ${./ublue-kernel-mok.der} >/dev/null 2>&1 || true
         rm -f /tmp/wolverine-mok-pw
