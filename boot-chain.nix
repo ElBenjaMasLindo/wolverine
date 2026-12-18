@@ -35,7 +35,9 @@ let
         runHook preInstall
         rpm2cpio ${rpm} | cpio -idm --quiet
         mkdir $out
-        cp -a usr/lib/efi/*/. $out/
+        # Los RPM Traen usr/lib/efi/<paquete>/<version>/EFI/...; Este Globo Salta La
+        # Capa De Version Para Que $out/EFI/... Coincida Con efiFiles.
+        cp -a usr/lib/efi/*/*/. $out/
         runHook postInstall
       '';
       dontFixup = true;
