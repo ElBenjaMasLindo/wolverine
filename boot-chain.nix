@@ -1,22 +1,23 @@
-# Cadena De Arranque Firmada Y Entry De Firmware Aparte
+# Cadena De Arranque Firmada, Dentro Del Entry De Firmware Que Ya Existe
 #
 # Shim (Firma Microsoft) -> Grub (Firma Fedora) -> Nuestro Kernel (Firma Universal
 # Blue, Aceptado Gracias A La MOK). Nada Se Firma Localmente: shim Y grub Bajan
 # Byte-A-Byte De Fedora.
 #
-# El "instalador" Copia Esos Bytes Y Nuestro bzImage/initrd/grub.cfg A La ESP Y
-# Crea Un Entry De Firmware. Es Un Script, No Un Binario EFI, Para No Meter Otro
-# Artefacto Sin Firmar En La Cadena Medida Por EAC.
+# El firmware de esta Legion (INSYDE) NO deja crear entries nuevos (efibootmgr
+# rc=5). Pero SI carga el archivo de un entry que ya conoce: "Linux Boot Manager"
+# -> \EFI\systemd\systemd-bootx64.efi. Escribimos ahi El shim (que viene siendo
+# ese archivo) y ponemos grub/x64 al lado, con el grub.cfg al lado. Mismo path
+# que El firmware ya bootea: cero NVRAM, cero BIOS.
 #
-# Los Archivos Van A <ESP>/EFI/wolverine/. Grub Lee Su cfg Del Mismo Lado Del
-# shim ($prefix = Directorio De grubx64.efi), Asi Que No Hace Falta Un prefix.
+# El Sistema Normal Queda Intacto: sus .conf en /boot/loader/entries/ y su kernel
+# siguen ahi; para usarlo, F12 -> disco (o reinstalar systemd-boot con un rebuild).
 {
   lib,
   pkgs,
   src,
   kernelImage,
   initrd,
-  initrdSecrets ? null,
   kernelParams,
   label ? "NixOS EAC",
 }:
@@ -46,21 +47,25 @@ let
   shim = unpackRpm "shim" (pkgs.fetchurl src.shim);
   grub = unpackRpm "grub" (pkgs.fetchurl src.grub);
 
+  # Lo Que shim Carga Segun $prefix Del Dir Donde Vive (Fedora: /EFI/fedora).
+  # Nuestro Dir Es /EFI/systemd; shim busca <dir>/{grubx64,mmx64}.efi Por Nombre
+  # Fijo, Asi Que Alcanza Con Poner Los Archivos Ahi. No Usamos El Nombre
+  # systemd-bootx64.efi Para grub (shim No Lo Busca Con Ese Nombre).
   efiFiles = [
-    "${shim}/EFI/fedora/shimx64.efi"
-    "${shim}/EFI/fedora/mmx64.efi"
-    "${grub}/EFI/fedora/grubx64.efi"
+    "${shim}/EFI/fedora/shimx64.efi" # -> $esp/EFI/systemd/systemd-bootx64.efi (lo Que El Firmware Carga)
+    "${shim}/EFI/fedora/mmx64.efi" # -> $esp/EFI/systemd/mmx64.efi (MokManager)
+    "${grub}/EFI/fedora/grubx64.efi" # -> $esp/EFI/systemd/grubx64.efi (lo Que Carga shim)
   ];
 
   grubCfg = pkgs.writeText "grub-eac.cfg" ''
-    set timeout=${toString 3}
+    set timeout=0
     # Grub Carga Sus Modulos Y El cfg Segun $prefix. Fedora Lo Compila a
-    # /EFI/fedora; Como Nuestro Entry Apunta A /EFI/wolverine, Se Lo Fijamos
-    # Para No Depender De Un grub.cfg De Fedora En El Disco.
-    set prefix=($root)/EFI/wolverine
+    # /EFI/fedora; Como Vivimos En /EFI/systemd, Se Lo Fijamos Para No Depender
+    # De Un grub.cfg De Fedora En El Disco.
+    set prefix=($root)/EFI/systemd
     menuentry '${label}' {
-      linux /EFI/wolverine/bzImage ${lib.concatStringsSep " " kernelParams}
-      initrd /EFI/wolverine/initrd
+      linux /EFI/systemd/bzImage ${lib.concatStringsSep " " kernelParams}
+      initrd /EFI/systemd/initrd
     }
   '';
 
@@ -68,29 +73,20 @@ in
 pkgs.writeShellApplication {
   name = "wolverine-install";
   runtimeInputs = [
-    pkgs.efibootmgr
     pkgs.coreutils
   ];
   text = ''
     set -euo pipefail
     esp="''${1:-/boot}"
-    dir="$esp/EFI/wolverine"
+    dir="$esp/EFI/systemd"
     install -d -m0755 "$dir"
-    ${lib.concatMapStringsSep "\n" (f: ''install -m0644 ${f} "$dir/${baseNameOf f}"'') efiFiles}
+    # shim Toma El Nombre Que El Firmware Ya Carga (systemd-bootx64.efi);
+    # grub/mm Conservan Su Nombre Porque shim Los Busca Asi.
+    install -m0644 ${builtins.head efiFiles} "$dir/systemd-bootx64.efi"
+    install -m0644 ${lib.elemAt efiFiles 1} "$dir/mmx64.efi"
+    install -m0644 ${lib.elemAt efiFiles 2} "$dir/grubx64.efi"
     install -m0644 ${kernelImage} "$dir/bzImage"
     install -m0644 ${initrd} "$dir/initrd"
-    ${lib.optionalString (initrdSecrets != null) ''
-      install -m0400 ${initrdSecrets} "$dir/initrd-secrets"
-    ''}
     install -m0644 ${grubCfg} "$dir/grub.cfg"
-    # Entry De Firmware Que Arranca Nuestro shim, Que Carga grub Del Mismo Dir.
-    if efibootmgr | grep -q "${label}"; then
-      echo "wolverine: entry de firmware ya existe"
-    else
-      # || true: Si El Firmware No Deja Crear Entries (Lenovo), El Entry Se Da De
-    # Alta A Mano Desde La BIOS Una Vez Y El Build No Debe Fallar Por Eso.
-    efibootmgr --create --label "${label}" \
-      --loader '\EFI\wolverine\shimx64.efi' --unicode || true
-    fi
   '';
 }

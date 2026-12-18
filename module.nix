@@ -58,8 +58,9 @@ let
       # Modulos Del Default De initrd Que Este Kernel No Trae (p.ej. pcips2).
       boot.initrd.allowMissingModules = true;
 
-      # El Entry (shim, grub, kernel firmado, initrd Con Sus Modulos) Se Arma
-      # Con El Kernel De Esta Rama. Lo Instala El Sistema Normal Abajo.
+      # El Instalador (shim, grub, kernel firmado, initrd Con Sus Modulos) Se Arma
+      # Con El Kernel De Esta Rama. Lo Corre El Sistema Normal Abajo, En Cada
+      # Rebuild: Reescribe <ESP>/EFI/systemd/ Que Es Lo Que El Firmware Ya Carga.
       system.build.wolverineEntry = pkgs.callPackage ./boot-chain.nix {
         src = (import ./sources.nix).bootChain;
         kernelImage = "${kernel}/bzImage";
@@ -95,16 +96,16 @@ in
       type = lib.types.bool;
       default = true;
       description = ''
-        Copiar Shim, Grub Y El Entry De Firmware A La ESP En Cada Rebuild (Via
-        boot.loader.systemd-boot.extraInstallCommands). Necesita
-        boot.loader.efi.canTouchEfiVariables.
+        Escribir Shim, Grub, Kernel, Initrd Y grub.cfg En <ESP>/EFI/systemd/ En Cada
+        Rebuild (Via boot.loader.systemd-boot.extraInstallCommands). Reusamos El
+        Path Que El Firmware Ya Carga; No Se Crea Ningun Entry En NVRAM.
       '';
     };
 
     label = lib.mkOption {
       type = lib.types.str;
       default = "NixOS EAC";
-      description = "Etiqueta Del Entry De Firmware (Y Del Menuentry De Grub).";
+      description = "Etiqueta Del Menuentry De Grub.";
     };
   };
 
@@ -114,10 +115,10 @@ in
     # Lo Instala El Sistema Normal En Cada Rebuild (El Que Corre switch-to-configuration).
     # `? eac` Porque La Rama Eac Hereda Este Option Y Alla `specialisation` No
     # Tiene Hijos (Choke Al Evaluar El String). Solo Lo Corre El Sistema Normal.
+    # No Pide canTouchEfiVariables: No Tocamos NVRAM (Nuestro Dir Reemplaza A
+    # systemd-boot En El Entry Que El Firmware Ya Carga).
     boot.loader.systemd-boot.extraInstallCommands =
-      lib.mkIf (
-        cfg.install && config.boot.loader.efi.canTouchEfiVariables && config.specialisation ? eac
-      )
+      lib.mkIf (cfg.install && config.specialisation ? eac)
         (
           lib.mkAfter ''
             ${config.specialisation.eac.configuration.system.build.wolverineEntry}/bin/wolverine-install "${config.boot.loader.efi.efiSysMountPoint}"
