@@ -58,6 +58,16 @@ let
       # Modulos Del Default De initrd Que Este Kernel No Trae (p.ej. pcips2).
       boot.initrd.allowMissingModules = true;
 
+      # El Setup De EAC Linux v2 (Que Fortnite Lanza Desde El Contenedor Proton Via
+      # pkexec) Escribe /usr/local/bin/easyanticheat_eos Y Sus Unidades En
+      # /usr/lib/systemd/system; En NixOS Esos Dir No Existen Y Falla Con 127.
+      # nix-ld Da libsystemd.so.0 Al Binario De Epic (Que No Es De Nix).
+      systemd.tmpfiles.rules = [
+        "d /usr/lib/systemd/system 0755 root root -"
+        "d /usr/local/bin 0755 root root -"
+      ];
+      programs.nix-ld.enable = true;
+
       # El Instalador (shim, grub, kernel firmado, initrd Con Sus Modulos) Se Arma
       # Con El Kernel De Esta Rama. Lo Corre El Sistema Normal Abajo, En Cada
       # Rebuild: Reescribe <ESP>/EFI/systemd/ Que Es Lo Que El Firmware Ya Carga.
