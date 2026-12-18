@@ -18,7 +18,6 @@
   src,
   kernelImage,
   initrd,
-  init,
   kernelParams,
   label ? "NixOS EAC",
 }:
@@ -58,20 +57,6 @@ let
     "${grub}/EFI/fedora/grubx64.efi" # -> $esp/EFI/systemd/grubx64.efi (lo Que Carga shim)
   ];
 
-  grubCfg = pkgs.writeText "grub-eac.cfg" ''
-    set timeout=0
-    # Grub Carga Sus Modulos Y El cfg Segun $prefix. Fedora Lo Compila a
-    # /EFI/fedora; Como Vivimos En /EFI/systemd, Se Lo Fijamos Para No Depender
-    # De Un grub.cfg De Fedora En El Disco.
-    set prefix=($root)/EFI/systemd
-    menuentry '${label}' {
-      # init= Apunta Al Closure De La Rama EAC. systemd-boot Lo Pasa Aparte De
-      # kernelParams; Sin El, initrd-find-nixos-closure Falla Y Cae A Emergency.
-      linux /EFI/systemd/bzImage init=${init} ${lib.concatStringsSep " " kernelParams}
-      initrd /EFI/systemd/initrd
-    }
-  '';
-
 in
 pkgs.writeShellApplication {
   name = "wolverine-install";
@@ -80,8 +65,17 @@ pkgs.writeShellApplication {
   ];
   text = ''
     set -euo pipefail
-    esp="''${1:-/boot}"
+    # Args: Toplevel Que Se Instala (Lo Pasa switch-to-configuration) Y Monta De La ESP.
+    toplevel="''${1:?falta el toplevel}"
+    esp="''${2:-/boot}"
     dir="$esp/EFI/systemd"
+    # init= Es El Del Closure De La Rama EAC: En El Toplevel Base Vive En
+    # specialisation/eac; En El Toplevel Eac Es El Mismo. Se Resuelve Al
+    # Instalar (No Al Construir) Para Que Cambiar Con --specialisation Eac
+    # Actualice El Grub.cfg Sin Ciclo De Derivacion.
+    init="$toplevel/specialisation/eac/init"
+    [ -e "$init" ] || init="$toplevel/init"
+    [ -e "$init" ] || { echo "nixos-init no encontrado en $toplevel" >&2; exit 1; }
     install -d -m0755 "$dir"
     # shim Toma El Nombre Que El Firmware Ya Carga (systemd-bootx64.efi);
     # grub/mm Conservan Su Nombre Porque shim Los Busca Asi.
@@ -90,6 +84,16 @@ pkgs.writeShellApplication {
     install -m0644 ${lib.elemAt efiFiles 2} "$dir/grubx64.efi"
     install -m0644 ${kernelImage} "$dir/bzImage"
     install -m0644 ${initrd} "$dir/initrd"
-    install -m0644 ${grubCfg} "$dir/grub.cfg"
+    cat > "$dir/grub.cfg" <<EOF
+    set timeout=0
+    # Grub Carga Sus Modulos Y El cfg Segun \$prefix. Fedora Lo Compila a
+    # /EFI/fedora; Como Vivimos En /EFI/systemd, Se Lo Fijamos Para No Depender
+    # De Un grub.cfg De Fedora En El Disco.
+    set prefix=(\$root)/EFI/systemd
+    menuentry '${label}' {
+      linux /EFI/systemd/bzImage init=$init ${lib.concatStringsSep " " kernelParams}
+      initrd /EFI/systemd/initrd
+    }
+    EOF
   '';
 }

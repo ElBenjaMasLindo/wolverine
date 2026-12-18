@@ -71,17 +71,24 @@ let
       programs.nix-ld.enable = true;
 
       # El Instalador (shim, grub, kernel firmado, initrd Con Sus Modulos) Se Arma
-      # Con El Kernel De Esta Rama. Lo Corre El Sistema Normal Abajo, En Cada
+      # Con El Kernel De Esta Rama. Lo Corre switch-to-configuration En Cada
       # Rebuild: Reescribe <ESP>/EFI/systemd/ Que Es Lo Que El Firmware Ya Carga.
       system.build.wolverineEntry = pkgs.callPackage ./boot-chain.nix {
         src = (import ./sources.nix).bootChain;
         kernelImage = "${kernel}/bzImage";
         # initialRamdisk Es Un Directorio (initrd.zst -> initrd); El Archivo Es El De Adentro.
         initrd = "${config.system.build.initialRamdisk}/initrd";
-        init = "${config.system.build.toplevel}/init";
         inherit (cfg) label;
         kernelParams = config.boot.kernelParams;
       };
+
+      # Si Se Cambia Con `nh Os switch -s Eac`, El Toplevel Activado Es Este Y
+      # El Del Base No Corre; El Eac Instala Lo Suyo Propio (Mismo Contenido).
+      boot.loader.systemd-boot.extraInstallCommands = lib.mkIf cfg.install (
+        lib.mkAfter ''
+          ${config.system.build.wolverineEntry}/bin/wolverine-install "$1" "${config.boot.loader.efi.efiSysMountPoint}"
+        ''
+      );
     };
 
 in
@@ -125,16 +132,16 @@ in
   config = lib.mkIf cfg.enable {
     specialisation.eac.configuration = eacConfig;
 
-    # Lo Instala El Sistema Normal En Cada Rebuild (El Que Corre switch-to-configuration).
-    # `? eac` Porque La Rama Eac Hereda Este Option Y Alla `specialisation` No
-    # Tiene Hijos (Choke Al Evaluar El String). Solo Lo Corre El Sistema Normal.
+    # Lo Instala El Sistema Base En Cada Rebuild (El Que Corre switch-to-configuration
+    # Sin --specialisation). `? eac` Porque En La Rama Eac `specialisation` No
+    # Tiene Hijos (Hijos Anidados Ignorados); Alla Lo Instala eacConfig Abajo.
     # No Pide canTouchEfiVariables: No Tocamos NVRAM (Nuestro Dir Reemplaza A
     # systemd-boot En El Entry Que El Firmware Ya Carga).
     boot.loader.systemd-boot.extraInstallCommands =
       lib.mkIf (cfg.install && config.specialisation ? eac)
         (
           lib.mkAfter ''
-            ${config.specialisation.eac.configuration.system.build.wolverineEntry}/bin/wolverine-install "${config.boot.loader.efi.efiSysMountPoint}"
+            ${config.specialisation.eac.configuration.system.build.wolverineEntry}/bin/wolverine-install "$1" "${config.boot.loader.efi.efiSysMountPoint}"
           ''
         );
 
