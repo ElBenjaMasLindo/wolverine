@@ -34,6 +34,8 @@ let
         "lockdown=integrity"
         "intel_iommu=on"
         "iommu.passthrough=0"
+        # EAC Exige Este Sysctl En El Cmdline (Al Arrancar), No Solo En Runtime.
+        "sysctl.kernel.kexec_load_disabled=1"
       ];
       # mkDefault Porque El Host Puede Definirlo (p.ej. modules/security/kernel.nix)
       # Y La Opcion Es Unica: Sin Prioridad, Choca Al Evaluar La Specialisation.
