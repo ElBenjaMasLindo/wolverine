@@ -52,10 +52,9 @@ let
 
   grubCfg = pkgs.writeText "grub-eac.cfg" ''
     set timeout=${toString 3}
-    # Grub De Fedora Lee Su cfg De /EFI/fedora, Pero Nosotros Vivimos En
-    # /EFI/wolverine Y Grub Carga Modulos/cfg Segun $prefix. Lo Fijamos A Nuestro
-    # Dir (Shim Lo Carga Desde Donde Vive, Asi Que Igual Es Relativo Al Nuestro).
-    # Un Fallback Al cfg Global De Fedora Por Si El Disco Es Otro (No Rompe).
+    # Grub Carga Sus Modulos Y El cfg Segun $prefix. Fedora Lo Compila a
+    # /EFI/fedora; Como Nuestro Entry Apunta A /EFI/wolverine, Se Lo Fijamos
+    # Para No Depender De Un grub.cfg De Fedora En El Disco.
     set prefix=($root)/EFI/wolverine
     menuentry '${label}' {
       linux /EFI/wolverine/bzImage ${lib.concatStringsSep " " kernelParams}
