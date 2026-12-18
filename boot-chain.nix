@@ -18,6 +18,7 @@
   src,
   kernelImage,
   initrd,
+  init,
   kernelParams,
   label ? "NixOS EAC",
 }:
@@ -64,7 +65,9 @@ let
     # De Un grub.cfg De Fedora En El Disco.
     set prefix=($root)/EFI/systemd
     menuentry '${label}' {
-      linux /EFI/systemd/bzImage ${lib.concatStringsSep " " kernelParams}
+      # init= Apunta Al Closure De La Rama EAC. systemd-boot Lo Pasa Aparte De
+      # kernelParams; Sin El, initrd-find-nixos-closure Falla Y Cae A Emergency.
+      linux /EFI/systemd/bzImage init=${init} ${lib.concatStringsSep " " kernelParams}
       initrd /EFI/systemd/initrd
     }
   '';

@@ -66,6 +66,7 @@ let
         kernelImage = "${kernel}/bzImage";
         # initialRamdisk Es Un Directorio (initrd.zst -> initrd); El Archivo Es El De Adentro.
         initrd = "${config.system.build.initialRamdisk}/initrd";
+        init = "${config.system.build.toplevel}/init";
         inherit (cfg) label;
         kernelParams = config.boot.kernelParams;
       };
