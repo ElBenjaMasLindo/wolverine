@@ -63,7 +63,8 @@ let
       system.build.wolverineEntry = pkgs.callPackage ./boot-chain.nix {
         src = (import ./sources.nix).bootChain;
         kernelImage = "${kernel}/bzImage";
-        initrd = config.system.build.initialRamdisk;
+        # initialRamdisk Es Un Directorio (initrd.zst -> initrd); El Archivo Es El De Adentro.
+        initrd = "${config.system.build.initialRamdisk}/initrd";
         inherit (cfg) label;
         kernelParams = config.boot.kernelParams;
       };
