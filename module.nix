@@ -58,9 +58,8 @@ let
       # Modulos Del Default De initrd Que Este Kernel No Trae (p.ej. pcips2).
       boot.initrd.allowMissingModules = true;
 
-      # El Instalador Vive Dentro De La Specialisation Para Tener Su Propio
-      # Kernel E initrd (Con Los Modulos Firmados En El initrd). Corre Tras
-      # systemd-boot En Cada Rebuild.
+      # El Entry (shim, grub, kernel firmado, initrd Con Sus Modulos) Se Arma
+      # Con El Kernel De Esta Rama. Lo Instala El Sistema Normal Abajo.
       system.build.wolverineEntry = pkgs.callPackage ./boot-chain.nix {
         src = (import ./sources.nix).bootChain;
         kernelImage = "${kernel}/bzImage";
@@ -68,13 +67,6 @@ let
         inherit (cfg) label;
         kernelParams = config.boot.kernelParams;
       };
-      boot.loader.systemd-boot.extraInstallCommands =
-        lib.mkIf (cfg.install && config.boot.loader.efi.canTouchEfiVariables)
-          (
-            lib.mkAfter ''
-              ${config.system.build.wolverineEntry}/bin/wolverine-install "${config.boot.loader.efi.efiSysMountPoint}"
-            ''
-          );
     };
 
 in
@@ -117,6 +109,19 @@ in
 
   config = lib.mkIf cfg.enable {
     specialisation.eac.configuration = eacConfig;
+
+    # Lo Instala El Sistema Normal En Cada Rebuild (El Que Corre switch-to-configuration).
+    # `? eac` Porque La Rama Eac Hereda Este Option Y Alla `specialisation` No
+    # Tiene Hijos (Choke Al Evaluar El String). Solo Lo Corre El Sistema Normal.
+    boot.loader.systemd-boot.extraInstallCommands =
+      lib.mkIf (
+        cfg.install && config.boot.loader.efi.canTouchEfiVariables && config.specialisation ? eac
+      )
+        (
+          lib.mkAfter ''
+            ${config.specialisation.eac.configuration.system.build.wolverineEntry}/bin/wolverine-install "${config.boot.loader.efi.efiSysMountPoint}"
+          ''
+        );
 
     # La CA De Universal Blue (Que Firma El Kernel Y Los Modulos NVIDIA) Tiene Que
     # Estar Enrolada En La NVRAM Para Que shim Acepte Nuestro Kernel. Se Encola
