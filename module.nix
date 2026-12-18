@@ -142,5 +142,19 @@ in
         rm -f /tmp/wolverine-mok-pw
       fi
     '';
+
+    # Si Se Corre `nh os switch/test/boot` Desde El Kernel Firmado (ogc), Se
+    # Agrega Solo `-s eac` Para Quedar En La Specialisation Sin Reiniciar.
+    # Desde El Sistema Normal Queda Tal Cual (nh Os switch = Base).
+    programs.fish.interactiveShellInit = lib.mkAfter ''
+      function nh
+          set -l a $argv[1..2]
+          if string match -q "*-ogc*" (uname -r); and test "$a[1]" = os; and contains -- $a[2] switch test boot
+              command nh $argv[1..2] -s eac $argv[3..]
+          else
+              command nh $argv
+          end
+      end
+    '';
   };
 }
