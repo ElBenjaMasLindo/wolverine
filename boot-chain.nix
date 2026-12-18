@@ -84,11 +84,13 @@ pkgs.writeShellApplication {
     ''}
     install -m0644 ${grubCfg} "$dir/grub.cfg"
     # Entry De Firmware Que Arranca Nuestro shim, Que Carga grub Del Mismo Dir.
-    if efibootmgr | grep -q "wolverine"; then
+    if efibootmgr | grep -q "${label}"; then
       echo "wolverine: entry de firmware ya existe"
     else
-      efibootmgr --create --label "${label}" \
-        --loader '\EFI\wolverine\shimx64.efi' --unicode
+      # || true: Si El Firmware No Deja Crear Entries (Lenovo), El Entry Se Da De
+    # Alta A Mano Desde La BIOS Una Vez Y El Build No Debe Fallar Por Eso.
+    efibootmgr --create --label "${label}" \
+      --loader '\EFI\wolverine\shimx64.efi' --unicode || true
     fi
   '';
 }
