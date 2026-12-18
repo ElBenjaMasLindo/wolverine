@@ -22,7 +22,7 @@ in
           pkgs.procps
         ];
         text = ''
-          set -uo pipefail
+          set -u
           ok=0; bad=0
           pass() { echo "  ok    - $*"; ok=$((ok+1)); }
           fail() { echo "  FALLA - $*"; bad=$((bad+1)); }
