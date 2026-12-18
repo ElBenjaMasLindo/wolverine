@@ -4,7 +4,7 @@
 #
 # En nixos-config:
 #   inputs.wolverine.url = "path:/ruta/a/wolverine";
-#   modules = [ inputs.wolverine.nixosModules.default ];
+#   modules = [ inputs.wolverine.nixosModules.default ];   # o nixosModules.<pc>
 #   wolverine.enable = true;
 {
   lib,
@@ -15,6 +15,16 @@
 
 let
   cfg = config.wolverine;
+
+  iommuParams = {
+    auto = [
+      "intel_iommu=on"
+      "amd_iommu=on"
+    ];
+    intel = [ "intel_iommu=on" ];
+    amd = [ "amd_iommu=on" ];
+    off = [ ];
+  }.${cfg.iommu};
 
   # Requisitos De EAC Aplicados Al Sistema EAC (Specialisation), Con El Kernel
   # Firmado Del Vendor En Lugar Del De nixpkgs.
@@ -30,13 +40,13 @@ let
 
       # Lockdown Integridad, IOMMU Con Passthrough Apagado. BPF LSM Ya Viene Del
       # security.lsm De NixOS (Que Agrega `bpf` Al cmdline).
+      # iommu.auto Pone intel_iommu Y amd_iommu: el kernel usa el que corresponde.
       boot.kernelParams = [
         "lockdown=integrity"
-        "intel_iommu=on"
         "iommu.passthrough=0"
         # EAC Exige Este Sysctl En El Cmdline (Al Arrancar), No Solo En Runtime.
         "sysctl.kernel.kexec_load_disabled=1"
-      ];
+      ] ++ iommuParams;
       # mkDefault Porque El Host Puede Definirlo (p.ej. modules/security/kernel.nix)
       # Y La Opcion Es Unica: Sin Prioridad, Choca Al Evaluar La Specialisation.
       boot.kernel.sysctl."kernel.kexec_load_disabled" = lib.mkDefault 1;
@@ -72,23 +82,31 @@ let
 
       # El Instalador (shim, grub, kernel firmado, initrd Con Sus Modulos) Se Arma
       # Con El Kernel De Esta Rama. Lo Corre switch-to-configuration En Cada
-      # Rebuild: Reescribe <ESP>/EFI/systemd/ Que Es Lo Que El Firmware Ya Carga.
+      # Rebuild (ver cfg.boot.mode).
       system.build.wolverineEntry = pkgs.callPackage ./boot-chain.nix {
         src = (import ./sources.nix).bootChain;
         kernelImage = "${kernel}/bzImage";
         # initialRamdisk Es Un Directorio (initrd.zst -> initrd); El Archivo Es El De Adentro.
         initrd = "${config.system.build.initialRamdisk}/initrd";
         inherit (cfg) label;
+        mode = cfg.boot.mode;
         kernelParams = config.boot.kernelParams;
       };
 
       # Si Se Cambia Con `nh Os switch -s Eac`, El Toplevel Activado Es Este Y
       # El Del Base No Corre; El Eac Instala Lo Suyo Propio (Mismo Contenido).
-      boot.loader.systemd-boot.extraInstallCommands = lib.mkIf cfg.install (
+      # En modo efi-entry La Instalacion Se Hace Por activationScripts (abajo), No
+      # Dependemos De Que systemd-boot Este Activado.
+      boot.loader.systemd-boot.extraInstallCommands = lib.mkIf (cfg.install && cfg.boot.mode == "replace-systemd-boot") (
         lib.mkAfter ''
           ${config.system.build.wolverineEntry}/bin/wolverine-install "$1" "${config.boot.loader.efi.efiSysMountPoint}"
         ''
       );
+
+      # En efi-entry La Instalacion Va Por Activation (No Depende De systemd-boot).
+      system.activationScripts.wolverine-install = lib.mkIf (cfg.install && cfg.boot.mode == "efi-entry") ''
+        ${config.system.build.wolverineEntry}/bin/wolverine-install "$systemConfig" "${config.boot.loader.efi.efiSysMountPoint}"
+      '';
     };
 
 in
@@ -112,20 +130,49 @@ in
       '';
     };
 
+    iommu = lib.mkOption {
+      type = lib.types.enum [
+        "auto"
+        "intel"
+        "amd"
+        "off"
+      ];
+      default = "auto";
+      description = ''
+        Parametros De IOMMU En El Cmdline De La Rama EAC. auto Agrega intel_iommu
+        Y amd_iommu (el kernel ignora el que no corresponde); intel/amd Fijan Uno;
+        off No Agrega Ninguno (EAC Exige IOMMU, Solo Si Ya Lo Traes Por Otro Lado).
+      '';
+    };
+
+    boot.mode = lib.mkOption {
+      type = lib.types.enum [
+        "replace-systemd-boot"
+        "efi-entry"
+      ];
+      default = "replace-systemd-boot";
+      description = ''
+        Como Se Instala La Cadena (shim, grub, kernel, initrd, grub.cfg):
+        - replace-systemd-boot: Pisa <ESP>/EFI/systemd/systemd-bootx64.efi (el archivo
+          que el firmware ya carga). Cero NVRAM; para firmware que no deja crear
+          entries (p.ej. Lenovo Legion).
+        - efi-entry: Archivos En <ESP>/EFI/wolverine/ + Un Entry De Firmware Via
+          efibootmgr (necesita canTouchEfiVariables). No Toca systemd-boot.
+      '';
+    };
+
     install = lib.mkOption {
       type = lib.types.bool;
       default = true;
       description = ''
-        Escribir Shim, Grub, Kernel, Initrd Y grub.cfg En <ESP>/EFI/systemd/ En Cada
-        Rebuild (Via boot.loader.systemd-boot.extraInstallCommands). Reusamos El
-        Path Que El Firmware Ya Carga; No Se Crea Ningun Entry En NVRAM.
+        Escribir La Cadena De Arranque En La ESP En Cada Rebuild. Ver boot.mode.
       '';
     };
 
     label = lib.mkOption {
       type = lib.types.str;
       default = "NixOS EAC";
-      description = "Etiqueta Del Menuentry De Grub.";
+      description = "Etiqueta Del Menuentry De Grub (Y Del Entry De Firmware En efi-entry).";
     };
   };
 
@@ -134,16 +181,25 @@ in
 
     # Lo Instala El Sistema Base En Cada Rebuild (El Que Corre switch-to-configuration
     # Sin --specialisation). `? eac` Porque En La Rama Eac `specialisation` No
-    # Tiene Hijos (Hijos Anidados Ignorados); Alla Lo Instala eacConfig Abajo.
-    # No Pide canTouchEfiVariables: No Tocamos NVRAM (Nuestro Dir Reemplaza A
-    # systemd-boot En El Entry Que El Firmware Ya Carga).
+    # Tiene Hijos (Hijos Anidados Ignorados); Alla Lo Instala eacConfig Arriba.
+    # Solo Aplica En replace-systemd-boot; En efi-entry Lo Hace activationScripts.
     boot.loader.systemd-boot.extraInstallCommands =
-      lib.mkIf (cfg.install && config.specialisation ? eac)
+      lib.mkIf (cfg.install && cfg.boot.mode == "replace-systemd-boot" && config.specialisation ? eac)
         (
           lib.mkAfter ''
             ${config.specialisation.eac.configuration.system.build.wolverineEntry}/bin/wolverine-install "$1" "${config.boot.loader.efi.efiSysMountPoint}"
           ''
         );
+
+    # En efi-entry No Dependemos De systemd-boot: En Cada Activacion Reinstalamos
+    # La Cadena Con El Toplevel Actual (El Base Usa La Entry De La Specialisation;
+    # La Rama Eac Tiene Su Propia en eacConfig). Es Idempotente (efibootmgr Solo
+    # Crea El Entry Si No Existe).
+    system.activationScripts.wolverine-install =
+      lib.mkIf (cfg.install && cfg.boot.mode == "efi-entry" && config.specialisation ? eac)
+        ''
+          ${config.specialisation.eac.configuration.system.build.wolverineEntry}/bin/wolverine-install "$systemConfig" "${config.boot.loader.efi.efiSysMountPoint}"
+        '';
 
     # La CA De Universal Blue (Que Firma El Kernel Y Los Modulos NVIDIA) Tiene Que
     # Estar Enrolada En La NVRAM Para Que shim Acepte Nuestro Kernel. Se Encola

@@ -1,8 +1,19 @@
 # Flake De Wolverine: Arrancar NixOS En Un Kernel Firmado Por Universal Blue
 # Para Cumplir Con EAC Linux v2 (Fortnite) Sin Tocar El Sistema Normal.
 #
-# Expone Un nixosModule. En nixos-config Solo Se Agrega El Input Y Se Importa,
-# Mas enable = true. Todo Lo Demas Vive Aca.
+# Expone nixosModules.default (generico) Y nixosModules.<pc> (presets De hosts/).
+# En nixos-config Solo Se Agrega El Input Y Se Importa, Mas Las Opciones Del Pc.
+#
+# Estructura:
+#   flake.nix            Este Archivo
+#   module.nix           El Modulo NixOS (opciones wolverine.* + specialisation eac)
+#   hosts/<pc>.nix       Presets Por PC (gpu, iommu, boot.mode, label) -> nixosModules.<pc>
+#   sources.nix          Artefactos Firmados Fijados Por Hash (kernel, NVIDIA, shim, grub)
+#   vendor-kernel.nix    Kernel Firmado De Bazzite Empaquetado Como boot.kernelPackages
+#   nvidia.nix           Modulos NVIDIA Open Firmados + Userspace
+#   boot-chain.nix       Instalador De La Cadena (shim, grub, kernel, initrd, grub.cfg)
+#   check.nix            Comando wolverine-check
+#   ublue-kernel-mok.der CA De Universal Blue (MOK)
 
 {
   description = "Kernel firmado de Bazzite para EAC Linux v2 en NixOS";
@@ -12,6 +23,7 @@
   outputs =
     { self, nixpkgs }:
     let
+      lib = nixpkgs.lib;
       system = "x86_64-linux";
       # Un pkgs Permisivo Para Los Paquetes De Esta Cadena (NVIDIA Es Unfree).
       pkgs = import nixpkgs {
@@ -40,12 +52,29 @@
           nvidia = target.callPackage ./nvidia.nix { inherit sources linuxPackages; };
         };
 
+      baseModule = import ./module.nix {
+        inherit kernelFor lib;
+      };
+
+      # Un Modulo Por Cada hosts/<pc>.nix: Importa El Default Y Aplica El Preset.
+      hostFiles = lib.filterAttrs (
+        n: t: t == "regular" && lib.hasSuffix ".nix" n
+      ) (builtins.readDir ./hosts);
+
+      mkHostModule = fileName: {
+        imports = [
+          baseModule
+          (import ./hosts/${fileName})
+        ];
+      };
+      hostModules = lib.mapAttrs' (
+        n: _:
+        lib.nameValuePair (lib.removeSuffix ".nix" n) (mkHostModule n)
+      ) hostFiles;
+
     in
     {
-      nixosModules.default = import ./module.nix {
-        inherit kernelFor;
-        lib = nixpkgs.lib;
-      };
+      nixosModules = { default = baseModule; } // hostModules;
 
       # Para Inspeccionar/Buildear La Cadena Sin Tocar El Sistema. (El Instalador
       # Completo Vive En La Specialisation; Aca Solo Kernel Y NVIDIA.)
