@@ -63,9 +63,8 @@ let
         modesetting.enable = true;
       };
 
-      # Modulos Externos Compilados Rompen Contra El Kernel De Vendor (Sin `dev`).
-      # Virtualbox Se Apaga Solo En Esta Rama: NixOS No Lo Evalua Al Desactivarlo.
-      virtualisation.virtualbox.host.enable = lib.mkForce false;
+      # Flatpak Lo Pide EAC (Fortnite Lo Usa Del Contenedor).
+      services.flatpak.enable = true;
 
       # Modulos Del Default De initrd Que Este Kernel No Trae (p.ej. pcips2).
       boot.initrd.allowMissingModules = true;
